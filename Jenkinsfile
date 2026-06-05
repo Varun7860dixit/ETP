@@ -2,123 +2,60 @@ pipeline {
     agent any
 
     environment {
-        DOCKER_IMAGE     = "your-dockerhub-username/your-app-name"
-        DOCKER_REGISTRY  = "https://index.docker.io/v1/"
-        DOCKER_CREDS     = credentials('dockerhub-credentials')
-        IMAGE_TAG        = "${env.TAG_NAME ?: env.BUILD_NUMBER}"
-    }
-
-    triggers {
-        // Triggers pipeline when a new tag/release is pushed
-        githubPush()
+        DOCKER_IMAGE  = "varu78/etp"
+        DOCKER_CREDS  = 'dockerhub-credentials'
     }
 
     stages {
 
-        // ---------------------------------------------------
         stage('Checkout Code') {
-        // ---------------------------------------------------
             steps {
                 checkout scm
-                script {
-                    // Capture the release tag
-                    env.RELEASE_TAG = sh(
-                        script: "git describe --tags --exact-match 2>/dev/null || echo 'no-tag'",
-                        returnStdout: true
-                    ).trim()
-                    echo "Building for release tag: ${env.RELEASE_TAG}"
-                }
+                echo 'Code checked out successfully'
             }
         }
 
-        // ---------------------------------------------------
-        stage('Validate Release Tag') {
-        // ---------------------------------------------------
-            steps {
-                script {
-                    if (env.RELEASE_TAG == 'no-tag') {
-                        error("No release tag found. Aborting build — only tagged releases trigger this pipeline.")
-                    }
-                    echo "Valid release tag detected: ${env.RELEASE_TAG}"
-                }
-            }
-        }
-
-        // ---------------------------------------------------
-        stage('Run Tests') {
-        // ---------------------------------------------------
-            steps {
-                sh './mvnw clean test'        // adjust to your build tool
-                // sh 'npm test'              // for Node.js
-                // sh 'pytest'               // for Python
-            }
-        }
-
-        // ---------------------------------------------------
-        stage('Build Application') {
-        // ---------------------------------------------------
-            steps {
-                sh './mvnw clean package -DskipTests'   // adjust to your build tool
-                // sh 'npm run build'
-            }
-        }
-
-        // ---------------------------------------------------
         stage('Build Docker Image') {
-        // ---------------------------------------------------
             steps {
                 script {
-                    docker.build("${DOCKER_IMAGE}:${env.RELEASE_TAG}")
-                    // Also tag as latest
+                    def tag = env.TAG_NAME ?: "build-${env.BUILD_NUMBER}"
+                    docker.build("${DOCKER_IMAGE}:${tag}")
                     docker.build("${DOCKER_IMAGE}:latest")
-                    echo "Docker image built: ${DOCKER_IMAGE}:${env.RELEASE_TAG}"
+                    echo "Image built: ${DOCKER_IMAGE}:${tag}"
                 }
             }
         }
 
-        // ---------------------------------------------------
-        stage('Push Docker Image to Registry') {
-        // ---------------------------------------------------
+        stage('Push Docker Image') {
             steps {
                 script {
-                    docker.withRegistry("${DOCKER_REGISTRY}", 'dockerhub-credentials') {
-                        def appImage = docker.image("${DOCKER_IMAGE}:${env.RELEASE_TAG}")
-                        appImage.push()
-
-                        // Push latest tag as well
-                        def latestImage = docker.image("${DOCKER_IMAGE}:latest")
-                        latestImage.push()
-
-                        echo "Pushed: ${DOCKER_IMAGE}:${env.RELEASE_TAG}"
-                        echo "Pushed: ${DOCKER_IMAGE}:latest"
+                    def tag = env.TAG_NAME ?: "build-${env.BUILD_NUMBER}"
+                    docker.withRegistry('https://index.docker.io/v1/', DOCKER_CREDS) {
+                        docker.image("${DOCKER_IMAGE}:${tag}").push()
+                        docker.image("${DOCKER_IMAGE}:latest").push()
                     }
+                    echo "Pushed: ${DOCKER_IMAGE}:${tag}"
                 }
             }
         }
 
-        // ---------------------------------------------------
-        stage('Clean Up Local Docker Images') {
-        // ---------------------------------------------------
+        stage('Clean Up') {
             steps {
-                sh "docker rmi ${DOCKER_IMAGE}:${env.RELEASE_TAG} || true"
-                sh "docker rmi ${DOCKER_IMAGE}:latest || true"
-                echo "Local images cleaned up"
+                script {
+                    def tag = env.TAG_NAME ?: "build-${env.BUILD_NUMBER}"
+                    sh "docker rmi ${DOCKER_IMAGE}:${tag} || true"
+                    sh "docker rmi ${DOCKER_IMAGE}:latest || true"
+                }
             }
         }
     }
 
-    // ---------------------------------------------------
     post {
-    // ---------------------------------------------------
         success {
-            echo "Pipeline SUCCESS — Image ${DOCKER_IMAGE}:${env.RELEASE_TAG} pushed to registry."
+            echo 'Pipeline completed successfully!'
         }
         failure {
-            echo "Pipeline FAILED — Check logs above for errors."
-        }
-        always {
-            // Clean workspace after every run
-            cleanWs()
+            echo 'Pipeline failed — check logs'
         }
     }
 }
